@@ -1,333 +1,214 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useAuthStore } from '@/stores/auth'
+import { ref, computed, onMounted } from 'vue'
+import { useTricountsStore } from '@/stores/tricounts'
+import { useRouter } from 'vue-router'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
-const authStore = useAuthStore()
+const tricountsStore = useTricountsStore()
+const router = useRouter()
 
-onMounted(() => {
-  // Initialiser le store si nécessaire
-  authStore.init()
+const confirmingDelete = ref<string | null>(null)
+let confirmTimeout: ReturnType<typeof setTimeout> | null = null
+const searchQuery = ref('')
+
+const filteredTricounts = computed(() => {
+  if (!searchQuery.value.trim()) return tricountsStore.savedTricounts
+  const q = searchQuery.value.toLowerCase()
+  return tricountsStore.savedTricounts.filter(t =>
+    t.name.toLowerCase().includes(q) || t.tricountKey.toLowerCase().includes(q)
+  )
 })
+
+onMounted(() => tricountsStore.init())
+
+async function selectTricount(key: string) {
+  if (confirmingDelete.value === key) return
+  try {
+    await tricountsStore.loadTricount(key)
+    router.push(`/tricount/${key}`)
+  } catch { /* handled by store */ }
+}
+
+function startDelete(key: string) {
+  if (confirmTimeout) clearTimeout(confirmTimeout)
+  confirmingDelete.value = key
+  confirmTimeout = setTimeout(() => confirmingDelete.value = null, 3000)
+}
+
+function cancelDelete() {
+  if (confirmTimeout) clearTimeout(confirmTimeout)
+  confirmingDelete.value = null
+}
+
+async function confirmDelete(key: string) {
+  if (confirmTimeout) clearTimeout(confirmTimeout)
+  confirmingDelete.value = null
+  await tricountsStore.removeTricount(key)
+}
+
+function formatDate(dateStr: string) {
+  const date = new Date(dateStr)
+  const now = new Date()
+  const diff = now.getTime() - date.getTime()
+  const mins = Math.floor(diff / 60000)
+  const hours = Math.floor(diff / 3600000)
+  const days = Math.floor(diff / 86400000)
+
+  if (mins < 1) return 'À l\'instant'
+  if (mins < 60) return `Il y a ${mins}min`
+  if (hours < 24) return `Il y a ${hours}h`
+  if (days < 7) return `Il y a ${days}j`
+  return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+}
 </script>
 
 <template>
-  <div class="tricounts-container">
-    <header class="header">
-      <h1>{{ authStore.tricount?.title || 'Tricount' }}</h1>
-      <div class="user-info">
-        <button @click="authStore.logout" class="logout-button">Déconnexion</button>
+  <div class="min-h-screen bg-neutral-50 dark:bg-neutral-950">
+    <!-- Header -->
+    <header class="sticky top-0 z-50 bg-white/80 dark:bg-neutral-950/80 backdrop-blur-xl border-b border-neutral-200 dark:border-neutral-800">
+      <div class="max-w-2xl mx-auto px-4 h-14 flex items-center justify-between">
+        <h1 class="text-base font-semibold text-neutral-900 dark:text-white">Tricounts</h1>
+        <div class="flex items-center gap-1">
+          <ThemeToggle />
+          <router-link
+            to="/add"
+            class="p-2.5 rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/>
+            </svg>
+          </router-link>
+        </div>
       </div>
     </header>
 
-    <main class="main-content" v-if="authStore.tricount">
-      <!-- Informations générales -->
-      <div class="info-card">
-        <h2>Informations</h2>
-        <div class="info-grid">
-          <div class="info-item">
-            <span class="info-label">Devise:</span>
-            <span class="info-value">{{ authStore.tricount.currency }}</span>
-          </div>
-          <div class="info-item">
-            <span class="info-label">Participants:</span>
-            <span class="info-value">{{ authStore.tricount.participants.length }}</span>
-          </div>
-          <div class="info-item" v-if="authStore.tricount.created">
-            <span class="info-label">Créé le:</span>
-            <span class="info-value">{{ new Date(authStore.tricount.created).toLocaleDateString('fr-FR') }}</span>
+    <main class="max-w-2xl mx-auto px-4 py-6">
+      <!-- Search -->
+      <div v-if="tricountsStore.hasTricounts" class="mb-6">
+        <div class="relative">
+          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="Rechercher..."
+            class="w-full px-4 py-2.5 pl-10 rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
+          />
+        </div>
+      </div>
+
+      <!-- Loading -->
+      <div v-if="tricountsStore.loading && !tricountsStore.hasTricounts" class="space-y-3">
+        <div v-for="i in 3" :key="i" class="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
+          <div class="flex items-center gap-4">
+            <div class="w-10 h-10 rounded-lg bg-neutral-200 dark:bg-neutral-800 animate-pulse"></div>
+            <div class="flex-1 space-y-2">
+              <div class="h-4 w-1/3 bg-neutral-200 dark:bg-neutral-800 rounded animate-pulse"></div>
+              <div class="h-3 w-1/4 bg-neutral-200 dark:bg-neutral-800 rounded animate-pulse"></div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Participants -->
-      <div class="info-card" v-if="authStore.tricount.participants.length > 0">
-        <h2>Participants</h2>
-        <ul class="participants-list">
-          <li
-            v-for="participant in authStore.tricount.participants"
-            :key="participant.id"
-          >
-            {{ participant.displayName || participant.name || participant.id }}
-          </li>
-        </ul>
-      </div>
+      <!-- List -->
+      <div v-else-if="tricountsStore.hasTricounts" class="space-y-2">
+        <div
+          v-if="filteredTricounts.length === 0"
+          class="text-center py-12 text-neutral-500"
+        >
+          Aucun résultat pour "{{ searchQuery }}"
+        </div>
 
-      <!-- Dépenses -->
-      <div class="info-card" v-if="authStore.tricount.expenses && authStore.tricount.expenses.length > 0">
-        <h2>Dépenses</h2>
-        <ul class="expenses-list">
-          <li
-            v-for="expense in authStore.tricount.expenses"
-            :key="expense.id"
-            class="expense-item"
-          >
-            <div class="expense-header">
-              <strong>{{ expense.description }}</strong>
-              <span class="expense-amount">
-                {{ expense.amount.toFixed(2) }} {{ authStore.tricount.currency }}
-              </span>
+        <div
+          v-for="tricount in filteredTricounts"
+          :key="tricount.tricountKey"
+          @click="selectTricount(tricount.tricountKey)"
+          class="group bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 cursor-pointer transition-all hover:border-neutral-300 dark:hover:border-neutral-700 hover:shadow-md"
+          :class="{ 'ring-2 ring-red-500 dark:ring-red-400': confirmingDelete === tricount.tricountKey }"
+        >
+          <div class="flex items-center gap-4">
+            <!-- Avatar -->
+            <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm shrink-0">
+              {{ tricount.name.charAt(0).toUpperCase() }}
             </div>
-            <div class="expense-details">
-              <span class="expense-paid-by">
-                Payé par: {{ expense.paidBy.displayName || expense.paidBy.name || expense.paidBy.id }}
-              </span>
-              <span v-if="expense.paidFor.length > 0" class="expense-paid-for">
-                Pour: {{ expense.paidFor.map(p => p.displayName || p.name || p.id).join(', ') }}
-              </span>
-              <span v-if="expense.date" class="expense-date">
-                {{ new Date(expense.date).toLocaleDateString('fr-FR') }}
-              </span>
+
+            <!-- Info -->
+            <div class="flex-1 min-w-0">
+              <h3 class="font-medium text-neutral-900 dark:text-white truncate">
+                {{ tricount.name }}
+              </h3>
+              <div class="flex items-center gap-3 mt-0.5 text-sm text-neutral-500">
+                <span>{{ tricount.currency }}</span>
+                <span v-if="tricount.participantsCount">{{ tricount.participantsCount }} pers.</span>
+              </div>
             </div>
-          </li>
-        </ul>
+
+            <!-- Meta -->
+            <div class="flex items-center gap-2" @click.stop>
+              <span v-if="tricount.lastSyncAt" class="text-xs text-neutral-400 hidden sm:block">
+                {{ formatDate(tricount.lastSyncAt) }}
+              </span>
+
+              <!-- Delete button -->
+              <button
+                v-if="confirmingDelete !== tricount.tricountKey"
+                @click="startDelete(tricount.tricountKey)"
+                class="p-2 rounded-lg text-neutral-400 hover:text-red-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 opacity-0 group-hover:opacity-100 transition-all"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                </svg>
+              </button>
+
+              <!-- Confirm -->
+              <div v-else class="flex items-center gap-2">
+                <button
+                  @click="cancelDelete"
+                  class="px-2 py-1 text-xs font-medium rounded-lg text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors"
+                >
+                  Annuler
+                </button>
+                <button
+                  @click="confirmDelete(tricount.tricountKey)"
+                  class="px-2 py-1 text-xs font-medium rounded-lg text-white bg-red-500 hover:bg-red-600 transition-colors"
+                >
+                  Supprimer
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Soldes -->
-      <div class="info-card" v-if="authStore.tricount.balances && authStore.tricount.balances.length > 0">
-        <h2>Soldes</h2>
-        <ul class="balances-list">
-          <li
-            v-for="balance in authStore.tricount.balances"
-            :key="balance.user.id"
-            class="balance-item"
-          >
-            <span class="balance-user">
-              {{ balance.user.displayName || balance.user.name || balance.user.id }}
-            </span>
-            <span
-              class="balance-amount"
-              :class="{
-                negative: balance.balance < 0,
-                positive: balance.balance > 0,
-                zero: balance.balance === 0
-              }"
-            >
-              {{ balance.balance > 0 ? '+' : '' }}{{ balance.balance.toFixed(2) }}
-              {{ authStore.tricount.currency }}
-            </span>
-          </li>
-        </ul>
+      <!-- Empty state -->
+      <div v-else class="text-center py-20">
+        <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center">
+          <svg class="w-8 h-8 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+          </svg>
+        </div>
+        <h2 class="text-lg font-semibold text-neutral-900 dark:text-white mb-1">
+          Aucun Tricount
+        </h2>
+        <p class="text-neutral-500 mb-6">
+          Ajoutez votre premier tricount pour commencer
+        </p>
+        <router-link
+          to="/add"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-white bg-neutral-900 dark:bg-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-100 transition-colors"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+          </svg>
+          Ajouter un Tricount
+        </router-link>
       </div>
 
-      <!-- État vide si pas de dépenses -->
-      <div v-else-if="!authStore.tricount.expenses || authStore.tricount.expenses.length === 0" class="empty-state">
-        <p>Aucune dépense enregistrée.</p>
-      </div>
-    </main>
-
-    <!-- État de chargement -->
-    <main class="main-content" v-else-if="authStore.loading">
-      <div class="loading">
-        Chargement du Tricount...
-      </div>
-    </main>
-
-    <!-- Erreur -->
-    <main class="main-content" v-else-if="authStore.error">
-      <div class="error">
-        {{ authStore.error }}
+      <!-- Error -->
+      <div v-if="tricountsStore.error" class="mt-4 p-4 rounded-lg bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 text-red-600 dark:text-red-400 text-sm">
+        {{ tricountsStore.error }}
       </div>
     </main>
   </div>
 </template>
-
-<style scoped>
-.tricounts-container {
-  min-height: 100vh;
-  background-color: #f5f5f5;
-}
-
-.header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  padding: 1.5rem 2rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-}
-
-.header h1 {
-  margin: 0;
-  font-size: 1.5rem;
-}
-
-.user-info {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.logout-button {
-  padding: 0.5rem 1rem;
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.logout-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-}
-
-.main-content {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 2rem;
-}
-
-.loading,
-.error,
-.empty-state {
-  text-align: center;
-  padding: 3rem;
-  color: #666;
-}
-
-.error {
-  color: #c33;
-  background: #fee;
-  border-radius: 8px;
-  border: 1px solid #fcc;
-}
-
-.info-card {
-  background: white;
-  border-radius: 12px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.info-card h2 {
-  margin: 0 0 1.5rem 0;
-  color: #333;
-  font-size: 1.25rem;
-  border-bottom: 2px solid #f0f0f0;
-  padding-bottom: 0.75rem;
-}
-
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
-}
-
-.info-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.info-label {
-  color: #666;
-  font-size: 0.9rem;
-}
-
-.info-value {
-  color: #333;
-  font-weight: 600;
-  font-size: 1.1rem;
-}
-
-.participants-list,
-.expenses-list,
-.balances-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.participants-list li {
-  padding: 0.75rem;
-  border-bottom: 1px solid #f0f0f0;
-  color: #666;
-}
-
-.participants-list li:last-child {
-  border-bottom: none;
-}
-
-.expense-item {
-  padding: 1rem;
-  border-bottom: 1px solid #f0f0f0;
-  background: #fafafa;
-  border-radius: 8px;
-  margin-bottom: 0.75rem;
-}
-
-.expense-item:last-child {
-  margin-bottom: 0;
-}
-
-.expense-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
-.expense-header strong {
-  color: #333;
-  font-size: 1.1rem;
-}
-
-.expense-amount {
-  color: #667eea;
-  font-weight: 600;
-  font-size: 1.1rem;
-}
-
-.expense-details {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.9rem;
-  color: #666;
-}
-
-.expense-paid-by,
-.expense-paid-for,
-.expense-date {
-  display: block;
-}
-
-.balance-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem;
-  border-bottom: 1px solid #f0f0f0;
-  background: #fafafa;
-  border-radius: 8px;
-  margin-bottom: 0.75rem;
-}
-
-.balance-item:last-child {
-  margin-bottom: 0;
-}
-
-.balance-user {
-  color: #333;
-  font-weight: 500;
-}
-
-.balance-amount {
-  font-weight: 600;
-  font-size: 1.1rem;
-}
-
-.balance-amount.negative {
-  color: #c33;
-}
-
-.balance-amount.positive {
-  color: #3c3;
-}
-
-.balance-amount.zero {
-  color: #666;
-}
-</style>

@@ -235,7 +235,7 @@ class TricountApiService {
           id: member.uuid,
           name: member.alias.display_name,
           displayName: member.alias.display_name,
-        }
+        } as TricountUser
       })
       .filter((p): p is TricountUser => p !== null)
 
@@ -254,7 +254,7 @@ class TricountApiService {
               id: member.alias.display_name,
               name: member.alias.display_name,
               displayName: member.alias.display_name,
-            }
+            } as TricountUser
           })
           .filter((p): p is TricountUser => p !== null)
 
@@ -274,7 +274,7 @@ class TricountApiService {
           date: regEntry.date,
           created: regEntry.created,
           updated: regEntry.updated,
-        }
+        } as Expense
       })
       .filter((e): e is Expense => e !== null)
 

@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { useAuthStore } from '@/stores/auth'
+import { useTricountsStore } from '@/stores/tricounts'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -9,36 +9,38 @@ const router = createRouter({
       redirect: '/tricounts',
     },
     {
-      path: '/login',
-      name: 'login',
+      path: '/add',
+      name: 'add',
       component: () => import('../views/LoginView.vue'),
-      meta: { requiresAuth: false },
     },
     {
       path: '/tricounts',
       name: 'tricounts',
       component: () => import('../views/TricountsView.vue'),
-      meta: { requiresAuth: true },
+    },
+    {
+      path: '/tricount/:key',
+      name: 'tricount-detail',
+      component: () => import('../views/TricountDetailView.vue'),
+    },
+    {
+      path: '/tricount/:key/history',
+      name: 'tricount-history',
+      component: () => import('../views/AuditHistoryView.vue'),
     },
   ],
 })
 
-// Garde de navigation pour protéger les routes authentifiées
-router.beforeEach((to, from, next) => {
-  const authStore = useAuthStore()
+// Initialiser le store au démarrage
+router.beforeEach((to, _from, next) => {
+  const tricountsStore = useTricountsStore()
 
-  // Initialiser le store si ce n'est pas déjà fait
-  if (!authStore.tricount) {
-    authStore.init()
+  // S'assurer que le store est initialisé
+  if (!tricountsStore.hasTricounts) {
+    tricountsStore.init()
   }
 
-  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
-    next('/login')
-  } else if (to.path === '/login' && authStore.isAuthenticated) {
-    next('/tricounts')
-  } else {
-    next()
-  }
+  next()
 })
 
 export default router

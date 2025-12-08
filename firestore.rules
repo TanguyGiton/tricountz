@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Tricounts - lecture publique, écriture par les functions uniquement
+    match /tricounts/{tricountKey} {
+      allow read: if true;
+      allow write: if false; // Seules les Cloud Functions peuvent écrire
+    }
+
+    // Snapshots - lecture publique, écriture par les functions uniquement
+    match /tricounts/{tricountKey}/snapshots/{snapshotId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Historique d'audit - lecture publique, écriture par les functions uniquement
+    match /tricounts/{tricountKey}/history/{changeId} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

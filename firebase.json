@@ -21,9 +21,16 @@
     "functions": {
       "port": 5002
     },
+    "firestore": {
+      "port": 8081
+    },
     "ui": {
       "enabled": false
     },
     "singleProjectMode": true
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   }
 }

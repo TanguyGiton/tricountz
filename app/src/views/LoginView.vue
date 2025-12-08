@@ -1,172 +1,111 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useAuthStore } from '@/stores/auth'
+import { ref, onMounted } from 'vue'
+import { useTricountsStore } from '@/stores/tricounts'
+import { useThemeStore } from '@/stores/theme'
 import { useRouter } from 'vue-router'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
-const authStore = useAuthStore()
+const tricountsStore = useTricountsStore()
+const themeStore = useThemeStore()
 const router = useRouter()
 
 const tricountKey = ref('')
 const showError = ref(false)
 
-async function handleLogin() {
-  showError.value = false
+onMounted(() => themeStore.init())
 
+async function handleSubmit() {
+  showError.value = false
   if (!tricountKey.value.trim()) {
     showError.value = true
     return
   }
-
   try {
-    await authStore.loginWithCode(tricountKey.value.trim())
-  } catch (error) {
+    await tricountsStore.addTricount(tricountKey.value.trim())
+    router.push('/tricounts')
+  } catch {
     showError.value = true
   }
 }
 </script>
 
 <template>
-  <div class="login-container">
-    <div class="login-card">
-      <h1>Accéder à un Tricount</h1>
-      <p class="subtitle">Entrez le code de votre Tricount pour y accéder</p>
-      <form @submit.prevent="handleLogin">
-        <div class="form-group">
-          <label for="tricountKey">Code Tricount</label>
-          <input
-            id="tricountKey"
-            v-model="tricountKey"
-            type="text"
-            required
-            placeholder="Ex: aBcDeFgHiJkLmNoPq"
-            :disabled="authStore.loading"
-            autocomplete="off"
-            autofocus
-          />
-          <small class="hint">Le code se trouve dans l'URL ou l'application Tricount</small>
+  <div class="min-h-screen bg-neutral-50 dark:bg-neutral-950 flex flex-col">
+    <!-- Header -->
+    <header class="p-4 flex justify-end">
+      <ThemeToggle />
+    </header>
+
+    <!-- Content -->
+    <main class="flex-1 flex items-center justify-center px-4 pb-20">
+      <div class="w-full max-w-sm">
+        <!-- Logo -->
+        <div class="text-center mb-8">
+          <div class="w-12 h-12 mx-auto mb-4 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center">
+            <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/>
+            </svg>
+          </div>
+          <h1 class="text-xl font-semibold text-neutral-900 dark:text-white">
+            Ajouter un Tricount
+          </h1>
+          <p class="mt-1 text-sm text-neutral-500">
+            Entrez le code pour synchroniser
+          </p>
         </div>
 
-        <div v-if="showError || authStore.error" class="error-message">
-          {{ authStore.error || 'Erreur lors de la connexion. Vérifiez votre code.' }}
-        </div>
+        <!-- Form -->
+        <form @submit.prevent="handleSubmit" class="space-y-4">
+          <div>
+            <label for="code" class="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+              Code Tricount
+            </label>
+            <input
+              id="code"
+              v-model="tricountKey"
+              type="text"
+              placeholder="aBcDeFgHiJkLmNoPq"
+              :disabled="tricountsStore.loading"
+              autocomplete="off"
+              autofocus
+              class="w-full px-4 py-2.5 rounded-lg bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-mono tracking-wide disabled:opacity-50"
+            />
+            <p class="mt-1.5 text-xs text-neutral-400">
+              Trouvez le code dans l'URL ou l'app Tricount
+            </p>
+          </div>
 
-        <button type="submit" :disabled="authStore.loading || !tricountKey.trim()" class="login-button">
-          <span v-if="authStore.loading">Connexion...</span>
-          <span v-else>Accéder au Tricount</span>
-        </button>
-      </form>
-    </div>
+          <!-- Error -->
+          <div
+            v-if="showError || tricountsStore.error"
+            class="p-3 rounded-lg bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20"
+          >
+            <p class="text-sm text-red-600 dark:text-red-400">
+              {{ tricountsStore.error || 'Code invalide. Vérifiez et réessayez.' }}
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            :disabled="tricountsStore.loading || !tricountKey.trim()"
+            class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-white bg-neutral-900 dark:bg-white dark:text-neutral-900 hover:bg-neutral-800 dark:hover:bg-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            <svg v-if="tricountsStore.loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/>
+            </svg>
+            <span v-if="tricountsStore.loading">Chargement...</span>
+            <span v-else>Ajouter</span>
+          </button>
+        </form>
+
+        <!-- Back link -->
+        <div v-if="tricountsStore.hasTricounts" class="mt-6 text-center">
+          <router-link to="/tricounts" class="text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 transition-colors">
+            ← Retour à mes Tricounts
+          </router-link>
+        </div>
+      </div>
+    </main>
   </div>
 </template>
-
-<style scoped>
-.login-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  padding: 1rem;
-}
-
-.login-card {
-  background: white;
-  border-radius: 12px;
-  padding: 2.5rem;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
-  width: 100%;
-  max-width: 400px;
-}
-
-h1 {
-  margin: 0 0 0.5rem 0;
-  color: #333;
-  font-size: 1.75rem;
-  text-align: center;
-}
-
-.subtitle {
-  margin: 0 0 2rem 0;
-  color: #666;
-  font-size: 0.95rem;
-  text-align: center;
-}
-
-.form-group {
-  margin-bottom: 1.5rem;
-}
-
-label {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: #555;
-  font-weight: 500;
-  font-size: 0.9rem;
-}
-
-input {
-  width: 100%;
-  padding: 0.75rem;
-  border: 2px solid #e0e0e0;
-  border-radius: 8px;
-  font-size: 1rem;
-  transition: border-color 0.3s;
-  box-sizing: border-box;
-  font-family: 'Courier New', monospace;
-  letter-spacing: 0.05em;
-}
-
-input:focus {
-  outline: none;
-  border-color: #667eea;
-}
-
-input:disabled {
-  background-color: #f5f5f5;
-  cursor: not-allowed;
-}
-
-.hint {
-  display: block;
-  margin-top: 0.5rem;
-  color: #888;
-  font-size: 0.85rem;
-}
-
-.error-message {
-  background-color: #fee;
-  color: #c33;
-  padding: 0.75rem;
-  border-radius: 6px;
-  margin-bottom: 1rem;
-  font-size: 0.9rem;
-  border: 1px solid #fcc;
-}
-
-.login-button {
-  width: 100%;
-  padding: 0.875rem;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  border: none;
-  border-radius: 8px;
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.2s, box-shadow 0.2s;
-}
-
-.login-button:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
-}
-
-.login-button:active:not(:disabled) {
-  transform: translateY(0);
-}
-
-.login-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-</style>
