@@ -1,5 +1,8 @@
 {
   "projects": {
-    "default": "tricountz"
-  }
+    "default": "tricountz",
+    "prod": "tricountz"
+  },
+  "targets": {},
+  "etags": {}
 }
