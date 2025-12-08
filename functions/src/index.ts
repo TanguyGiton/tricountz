@@ -93,6 +93,22 @@ interface TricountSnapshot {
   participantsById: Record<string, TricountUser>;
 }
 
+// Version légère du snapshot pour stockage Firestore (évite la limite de 1MB)
+interface LightweightSnapshot {
+  tricountKey: string;
+  capturedAt: string;
+  title: string;
+  currency: string;
+  // Stocker seulement les infos essentielles des dépenses pour le diff
+  expenses: Record<string, {
+    description: string;
+    amount: number;
+    paidBy: string;
+    date: string;
+  }>;
+  participants: string[]; // Liste des noms de participants
+}
+
 type ChangeType =
   | "tricount_created"
   | "expense_added"
@@ -421,7 +437,7 @@ async function fetchTricountData(
         .filter((p): p is TricountUser => p !== null);
 
       return {
-        id: e.id,
+        id: String(e.id), // Forcer en string pour éviter les problèmes de sérialisation Firestore
         uuid: e.uuid,
         amount: parseFloat(e.amount.value),
         description: e.description,
@@ -489,11 +505,12 @@ function createSnapshot(
   const participantsById: Record<string, TricountUser> = {};
 
   for (const expense of tricount.expenses || []) {
-    expensesById[expense.id] = expense;
+    // Utiliser String() pour garantir une clé string cohérente
+    expensesById[String(expense.id)] = expense;
   }
 
   for (const participant of tricount.participants || []) {
-    participantsById[participant.id] = participant;
+    participantsById[String(participant.id)] = participant;
   }
 
   return {
@@ -506,11 +523,200 @@ function createSnapshot(
 }
 
 /**
+ * Crée un snapshot léger pour stockage dans Firestore (évite limite 1MB)
+ */
+function createLightweightSnapshot(
+  tricountKey: string,
+  tricount: Tricount
+): LightweightSnapshot {
+  const expenses: LightweightSnapshot["expenses"] = {};
+
+  for (const expense of tricount.expenses || []) {
+    expenses[String(expense.id)] = {
+      description: expense.description,
+      amount: expense.amount,
+      paidBy: expense.paidBy.displayName || expense.paidBy.name,
+      date: expense.date,
+    };
+  }
+
+  return {
+    tricountKey,
+    capturedAt: new Date().toISOString(),
+    title: tricount.title,
+    currency: tricount.currency,
+    expenses,
+    participants: tricount.participants.map((p) => p.displayName || p.name),
+  };
+}
+
+/**
  * Génère un identifiant unique pour un changement
  * @return {string} L'identifiant généré
  */
 function generateChangeId(): string {
   return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+}
+
+/**
+ * Compare deux snapshots légers et retourne les changements détectés
+ */
+function diffLightSnapshots(
+  oldSnapshot: LightweightSnapshot | null,
+  newSnapshot: LightweightSnapshot,
+  tricountKey: string
+): Change[] {
+  const changes: Change[] = [];
+  const timestamp = new Date().toISOString();
+
+  if (!oldSnapshot) {
+    return changes;
+  }
+
+  // Modifications du tricount
+  if (oldSnapshot.title !== newSnapshot.title) {
+    changes.push({
+      id: generateChangeId(),
+      type: "tricount_modified",
+      timestamp,
+      tricountKey,
+      description: `Titre modifié: "${oldSnapshot.title}" → "${newSnapshot.title}"`,
+      details: {
+        field: "title",
+        before: {title: oldSnapshot.title},
+        after: {title: newSnapshot.title},
+      },
+    });
+  }
+
+  if (oldSnapshot.currency !== newSnapshot.currency) {
+    changes.push({
+      id: generateChangeId(),
+      type: "tricount_modified",
+      timestamp,
+      tricountKey,
+      description: `Devise modifiée: ${oldSnapshot.currency} → ${newSnapshot.currency}`,
+      details: {
+        field: "currency",
+        before: {currency: oldSnapshot.currency},
+        after: {currency: newSnapshot.currency},
+      },
+    });
+  }
+
+  // Participants
+  const oldParticipants = new Set(oldSnapshot.participants || []);
+  const newParticipants = new Set(newSnapshot.participants || []);
+
+  for (const name of newParticipants) {
+    if (!oldParticipants.has(name)) {
+      changes.push({
+        id: generateChangeId(),
+        type: "participant_added",
+        timestamp,
+        tricountKey,
+        description: `Participant ajouté: ${name}`,
+        details: {participantName: name},
+      });
+    }
+  }
+
+  for (const name of oldParticipants) {
+    if (!newParticipants.has(name)) {
+      changes.push({
+        id: generateChangeId(),
+        type: "participant_removed",
+        timestamp,
+        tricountKey,
+        description: `Participant supprimé: ${name}`,
+        details: {participantName: name},
+      });
+    }
+  }
+
+  // Dépenses
+  const oldExpenses = oldSnapshot.expenses || {};
+  const newExpenses = newSnapshot.expenses || {};
+  const oldExpenseIds = new Set(Object.keys(oldExpenses));
+  const newExpenseIds = new Set(Object.keys(newExpenses));
+
+  // Ajoutées
+  for (const id of newExpenseIds) {
+    if (!oldExpenseIds.has(id)) {
+      const expense = newExpenses[id];
+      changes.push({
+        id: generateChangeId(),
+        type: "expense_added",
+        timestamp,
+        tricountKey,
+        description: `Dépense ajoutée: "${expense.description}" - ${expense.amount.toFixed(2)} ${newSnapshot.currency}`,
+        details: {
+          expenseId: id,
+          expenseDescription: expense.description,
+          after: expense,
+        },
+      });
+    }
+  }
+
+  // Supprimées
+  for (const id of oldExpenseIds) {
+    if (!newExpenseIds.has(id)) {
+      const expense = oldExpenses[id];
+      changes.push({
+        id: generateChangeId(),
+        type: "expense_removed",
+        timestamp,
+        tricountKey,
+        description: `Dépense supprimée: "${expense.description}" - ${expense.amount.toFixed(2)} ${oldSnapshot.currency}`,
+        details: {
+          expenseId: id,
+          expenseDescription: expense.description,
+          before: expense,
+        },
+      });
+    }
+  }
+
+  // Modifiées
+  for (const id of newExpenseIds) {
+    if (oldExpenseIds.has(id)) {
+      const oldExp = oldExpenses[id];
+      const newExp = newExpenses[id];
+
+      const modifications: string[] = [];
+      if (oldExp.description !== newExp.description) {
+        modifications.push(`description: "${oldExp.description}" → "${newExp.description}"`);
+      }
+      if (oldExp.amount !== newExp.amount) {
+        modifications.push(`montant: ${oldExp.amount.toFixed(2)} → ${newExp.amount.toFixed(2)}`);
+      }
+      if (oldExp.date !== newExp.date) {
+        modifications.push(`date: ${oldExp.date} → ${newExp.date}`);
+      }
+      if (oldExp.paidBy !== newExp.paidBy) {
+        modifications.push(`payé par: ${oldExp.paidBy} → ${newExp.paidBy}`);
+      }
+
+      if (modifications.length > 0) {
+        changes.push({
+          id: generateChangeId(),
+          type: "expense_modified",
+          timestamp,
+          tricountKey,
+          description: `Dépense modifiée: "${newExp.description}" (${modifications.join(", ")})`,
+          details: {
+            expenseId: id,
+            expenseDescription: newExp.description,
+            before: oldExp,
+            after: newExp,
+          },
+        });
+      }
+    }
+  }
+
+  return changes;
 }
 
 /**
@@ -692,13 +898,16 @@ function diffSnapshots(
   }
 
   // 3. Dépenses
-  const oldExpenseIds = new Set(Object.keys(oldSnapshot.expensesById));
-  const newExpenseIds = new Set(Object.keys(newSnapshot.expensesById));
+  // S'assurer que les objets existent et sont valides (protection contre problèmes de désérialisation Firestore)
+  const oldExpenses = oldSnapshot.expensesById || {};
+  const newExpenses = newSnapshot.expensesById || {};
+  const oldExpenseIds = new Set(Object.keys(oldExpenses).map(String));
+  const newExpenseIds = new Set(Object.keys(newExpenses).map(String));
 
   // Ajoutées
   for (const id of newExpenseIds) {
     if (!oldExpenseIds.has(id)) {
-      const expense = newSnapshot.expensesById[id];
+      const expense = newExpenses[id];
       changes.push({
         id: generateChangeId(),
         type: "expense_added",
@@ -722,7 +931,7 @@ function diffSnapshots(
   // Supprimées
   for (const id of oldExpenseIds) {
     if (!newExpenseIds.has(id)) {
-      const expense = oldSnapshot.expensesById[id];
+      const expense = oldExpenses[id];
       changes.push({
         id: generateChangeId(),
         type: "expense_removed",
@@ -746,8 +955,8 @@ function diffSnapshots(
   // Modifiées
   for (const id of newExpenseIds) {
     if (oldExpenseIds.has(id)) {
-      const oldExpense = oldSnapshot.expensesById[id];
-      const newExpense = newSnapshot.expensesById[id];
+      const oldExpense = oldExpenses[id];
+      const newExpense = newExpenses[id];
 
       const modifications: string[] = [];
       const before: Record<string, unknown> = {};
@@ -967,20 +1176,21 @@ export const syncTricount = onRequest(async (request, response) => {
     // Récupérer les données du tricount
     const tricount = await fetchTricountData(tricountKey, auth);
 
-    // Créer le nouveau snapshot
+    // Créer les snapshots (complet pour diff, léger pour stockage)
     const newSnapshot = createSnapshot(tricountKey, tricount);
+    const newLightSnapshot = createLightweightSnapshot(tricountKey, tricount);
 
-    // Récupérer l'ancien snapshot depuis Firestore
+    // Récupérer l'ancien snapshot LÉGER depuis Firestore
     const tricountDoc = await db.collection("tricounts").doc(tricountKey).get();
-    const oldSnapshot = tricountDoc.exists ? (tricountDoc.data()?.lastSnapshot as TricountSnapshot | undefined) : null;
+    const oldLightSnapshot = tricountDoc.exists ? (tricountDoc.data()?.lightSnapshot as LightweightSnapshot | undefined) : null;
 
-    // Calculer les différences
-    const changes = diffSnapshots(oldSnapshot || null, newSnapshot);
+    // Calculer les différences en utilisant les snapshots légers
+    const changes = diffLightSnapshots(oldLightSnapshot || null, newLightSnapshot, tricountKey);
 
     // Sauvegarder dans Firestore
     const batch = db.batch();
 
-    // Mettre à jour le document principal du tricount
+    // Mettre à jour le document principal du tricount avec le snapshot LÉGER
     const tricountRef = db.collection("tricounts").doc(tricountKey);
     batch.set(tricountRef, {
       tricountKey,
@@ -989,7 +1199,7 @@ export const syncTricount = onRequest(async (request, response) => {
       participantsCount: tricount.participants.length,
       expensesCount: tricount.expenses.length,
       lastSyncAt: FieldValue.serverTimestamp(),
-      lastSnapshot: newSnapshot,
+      lightSnapshot: newLightSnapshot, // Utiliser le snapshot léger !
     }, {merge: true});
 
     // Sauvegarder chaque changement dans la sous-collection history
