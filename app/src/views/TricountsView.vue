@@ -8,6 +8,7 @@ const tricountsStore = useTricountsStore()
 const router = useRouter()
 
 const confirmingDelete = ref<string | null>(null)
+const loadingTricount = ref<string | null>(null)
 let confirmTimeout: ReturnType<typeof setTimeout> | null = null
 const searchQuery = ref('')
 
@@ -22,11 +23,14 @@ const filteredTricounts = computed(() => {
 onMounted(() => tricountsStore.init())
 
 async function selectTricount(key: string) {
-  if (confirmingDelete.value === key) return
-  try {
-    await tricountsStore.loadTricount(key)
-    router.push(`/tricount/${key}`)
-  } catch { /* handled by store */ }
+  if (confirmingDelete.value === key || loadingTricount.value) return
+  loadingTricount.value = key
+
+  // Navigation immédiate - le chargement se fait dans la vue détail avec cache
+  router.push(`/tricount/${key}`)
+
+  // Reset après navigation
+  setTimeout(() => loadingTricount.value = null, 300)
 }
 
 function startDelete(key: string) {
@@ -125,12 +129,24 @@ function formatDate(dateStr: string) {
           :key="tricount.tricountKey"
           @click="selectTricount(tricount.tricountKey)"
           class="group bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 cursor-pointer transition-all hover:border-neutral-300 dark:hover:border-neutral-700 hover:shadow-md"
-          :class="{ 'ring-2 ring-red-500 dark:ring-red-400': confirmingDelete === tricount.tricountKey }"
+          :class="{
+            'ring-2 ring-red-500 dark:ring-red-400': confirmingDelete === tricount.tricountKey,
+            'ring-2 ring-indigo-500/50 bg-indigo-50 dark:bg-indigo-500/5': loadingTricount === tricount.tricountKey
+          }"
         >
           <div class="flex items-center gap-4">
             <!-- Avatar -->
-            <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center text-white font-semibold text-sm shrink-0">
-              {{ tricount.name.charAt(0).toUpperCase() }}
+            <div
+              class="w-10 h-10 rounded-lg flex items-center justify-center text-white font-semibold text-sm shrink-0 transition-all"
+              :class="loadingTricount === tricount.tricountKey
+                ? 'bg-indigo-400 animate-pulse'
+                : 'bg-gradient-to-br from-indigo-500 to-indigo-600'"
+            >
+              <svg v-if="loadingTricount === tricount.tricountKey" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+              </svg>
+              <span v-else>{{ tricount.name.charAt(0).toUpperCase() }}</span>
             </div>
 
             <!-- Info -->
@@ -141,6 +157,7 @@ function formatDate(dateStr: string) {
               <div class="flex items-center gap-3 mt-0.5 text-sm text-neutral-500">
                 <span>{{ tricount.currency }}</span>
                 <span v-if="tricount.participantsCount">{{ tricount.participantsCount }} pers.</span>
+                <span v-if="tricount.expensesCount" class="text-neutral-400">{{ tricount.expensesCount }} dépenses</span>
               </div>
             </div>
 
@@ -152,7 +169,7 @@ function formatDate(dateStr: string) {
 
               <!-- Delete button -->
               <button
-                v-if="confirmingDelete !== tricount.tricountKey"
+                v-if="confirmingDelete !== tricount.tricountKey && !loadingTricount"
                 @click="startDelete(tricount.tricountKey)"
                 class="p-2 rounded-lg text-neutral-400 hover:text-red-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 opacity-0 group-hover:opacity-100 transition-all"
               >
@@ -162,7 +179,7 @@ function formatDate(dateStr: string) {
               </button>
 
               <!-- Confirm -->
-              <div v-else class="flex items-center gap-2">
+              <div v-else-if="confirmingDelete === tricount.tricountKey" class="flex items-center gap-2">
                 <button
                   @click="cancelDelete"
                   class="px-2 py-1 text-xs font-medium rounded-lg text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors"

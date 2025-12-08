@@ -2,22 +2,31 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Tricounts - lecture publique, écriture par les functions uniquement
+    // Tricounts - lecture d'un document spécifique uniquement (pas de listing)
+    // On peut lire un tricount SEULEMENT si on connaît son code (tricountKey)
     match /tricounts/{tricountKey} {
-      allow read: if true;
-      allow write: if false; // Seules les Cloud Functions peuvent écrire
+      allow get: if true;    // Lecture d'un doc spécifique = OK
+      allow list: if false;  // Listing de la collection = INTERDIT
+      allow write: if false; // Écriture = Cloud Functions uniquement
     }
 
-    // Snapshots - lecture publique, écriture par les functions uniquement
+    // Snapshots - même règle
     match /tricounts/{tricountKey}/snapshots/{snapshotId} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if false;
       allow write: if false;
     }
 
-    // Historique d'audit - lecture publique, écriture par les functions uniquement
+    // Historique d'audit - lecture autorisée si on a le tricountKey
     match /tricounts/{tricountKey}/history/{changeId} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if true;  // On peut lister l'historique d'UN tricount (pas tous)
       allow write: if false;
+    }
+
+    // Credentials d'authentification - accès Cloud Functions uniquement
+    match /_system/{document=**} {
+      allow read, write: if false;
     }
   }
 }

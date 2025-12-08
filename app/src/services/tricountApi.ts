@@ -8,9 +8,11 @@ const API_BASE_URL = '/api/tricount'
 
 export interface TricountUser {
   id: string
+  uuid?: string
   email?: string
   name: string
   displayName?: string
+  share?: number // Montant de la part (dans le contexte d'une allocation)
 }
 
 export interface Tricount {
@@ -227,25 +229,28 @@ class TricountApiService {
     const registry = registryItem.Registry
 
     // Convertir les participants
+    // IMPORTANT: On utilise display_name comme ID car c'est ce qu'on a dans les allocations
     const participants: TricountUser[] = registry.memberships
       .map((membership) => {
         const member = membership.RegistryMembershipNonUser
         if (!member) return null
         return {
-          id: member.uuid,
+          id: member.alias.display_name, // Utiliser display_name comme ID pour correspondre aux dépenses
           name: member.alias.display_name,
           displayName: member.alias.display_name,
+          uuid: member.uuid,
         } as TricountUser
       })
       .filter((p): p is TricountUser => p !== null)
 
-    // Convertir les dépenses
+    // Convertir les dépenses avec les allocations exactes
     const expenses: Expense[] = registry.all_registry_entry
       .map((entry) => {
         const regEntry = entry.RegistryEntry
         if (!regEntry) return null
 
         const paidByMember = regEntry.membership_owned.RegistryMembershipNonUser
+        // Récupérer chaque allocation avec son montant exact
         const paidFor: TricountUser[] = regEntry.allocations
           .map((alloc) => {
             const member = alloc.membership.RegistryMembershipNonUser
@@ -254,6 +259,7 @@ class TricountApiService {
               id: member.alias.display_name,
               name: member.alias.display_name,
               displayName: member.alias.display_name,
+              share: parseFloat(alloc.amount.value), // Montant exact de la part (négatif)
             } as TricountUser
           })
           .filter((p): p is TricountUser => p !== null)
@@ -278,24 +284,23 @@ class TricountApiService {
       })
       .filter((e): e is Expense => e !== null)
 
-    // Calculer les soldes
+    // Calculer les soldes en utilisant les allocations exactes
+    // Note: L'API Tricount renvoie des montants NÉGATIFS pour les dépenses
     const balances: Balance[] = participants.map((participant) => {
       let balance = 0
       for (const expense of expenses) {
         if (expense.paidBy.id === participant.id) {
-          // A payé pour d'autres
-          const totalAmount = expense.amount
-          const shareCount = expense.paidFor.length
-          const shareAmount = shareCount > 0 ? totalAmount / shareCount : 0
-          const othersShare = expense.paidFor
-            .filter((p) => p.id !== participant.id)
-            .reduce((sum) => sum + shareAmount, 0)
-          balance += totalAmount - othersShare
+          // A payé : on récupère sa part exacte dans les allocations
+          const myAllocation = expense.paidFor.find((p) => p.id === participant.id)
+          const myShare = myAllocation?.share ?? 0
+          // Avec un montant négatif: balance -= (amount - myShare) pour augmenter
+          balance -= expense.amount - myShare
         } else {
-          // Doit rembourser
-          const shareCount = expense.paidFor.length
-          if (shareCount > 0 && expense.paidFor.some((p) => p.id === participant.id)) {
-            balance -= expense.amount / shareCount
+          // Bénéficiaire : on récupère sa part exacte
+          const myAllocation = expense.paidFor.find((p) => p.id === participant.id)
+          if (myAllocation?.share !== undefined) {
+            // Avec un montant négatif: balance += share (share est déjà négatif)
+            balance += myAllocation.share
           }
         }
       }

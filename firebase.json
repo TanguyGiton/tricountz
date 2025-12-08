@@ -84,13 +84,6 @@
         }
       },
       {
-        "source": "/api/listTricounts",
-        "run": {
-          "serviceId": "listtricounts",
-          "region": "europe-west9"
-        }
-      },
-      {
         "source": "/api/removeTricount",
         "run": {
           "serviceId": "removetricount",

@@ -31,17 +31,27 @@ const filteredChanges = computed(() => {
     const q = searchQuery.value.toLowerCase()
     list = list.filter(c => c.description.toLowerCase().includes(q))
   }
-  return list
+  // Trier par date décroissante (plus récents en premier)
+  return [...list].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
 })
 
 const groupedChanges = computed(() => {
   const groups: Record<string, Change[]> = {}
-  for (const change of [...filteredChanges.value].reverse()) {
-    const date = new Date(change.timestamp).toLocaleDateString('fr-FR', {
-      weekday: 'long', day: 'numeric', month: 'long'
-    })
-    if (!groups[date]) groups[date] = []
-    groups[date].push(change)
+  const now = new Date()
+  const currentYear = now.getFullYear()
+
+  for (const change of filteredChanges.value) {
+    const date = new Date(change.timestamp)
+    const dateYear = date.getFullYear()
+
+    // Ajouter l'année si différente de l'année en cours
+    const options: Intl.DateTimeFormatOptions = dateYear === currentYear
+      ? { weekday: 'long', day: 'numeric', month: 'long' }
+      : { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
+
+    const dateStr = date.toLocaleDateString('fr-FR', options)
+    if (!groups[dateStr]) groups[dateStr] = []
+    groups[dateStr].push(change)
   }
   return groups
 })
@@ -73,7 +83,8 @@ function formatTime(d: string) {
 function parseDescription(desc: string) {
   const match = desc.match(/(-?\d+\.?\d*)\s*(EUR|€)/i)
   if (match?.[1]) {
-    const amount = Math.abs(parseFloat(match[1])).toFixed(2) + ' €'
+    const num = Math.abs(parseFloat(match[1]))
+    const amount = num.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'
     const text = desc.replace(/-?\d+\.?\d*\s*(EUR|€)/i, '').replace(/\s*-\s*$/, '').trim()
     return { text, amount }
   }
@@ -93,7 +104,7 @@ function parseDescription(desc: string) {
         </button>
         <div class="flex-1 min-w-0">
           <h1 class="font-semibold text-neutral-900 dark:text-white truncate">Historique</h1>
-          <p class="text-xs text-neutral-500 truncate">{{ history.name }}</p>
+          <p class="text-xs text-neutral-500 truncate">{{ history.name }} · {{ history.changes?.length || 0 }} événement(s)</p>
         </div>
         <ThemeToggle />
       </div>

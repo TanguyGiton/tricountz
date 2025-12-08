@@ -1,13 +1,19 @@
 /**
  * Firebase Cloud Functions pour Tricountz
  *
- * Ces fonctions servent de proxy pour l'API Tricount et gèrent l'audit :
+ * SÉCURITÉ: La liste des tricounts est stockée en localStorage côté client.
+ * Le backend ne permet pas de lister tous les tricounts - on accède aux données
+ * uniquement si on connaît le code du tricount.
+ *
+ * Fonctions disponibles :
  * 1. generateKey - Génère les clés RSA au format PKCS1
  * 2. authenticate - Authentifie auprès de l'API Tricount
  * 3. tricountProxy - Proxy vers l'API Tricount
- * 4. syncTricount - Synchronise un tricount et détecte les changements
- * 5. syncAllTricounts - Tâche cron pour synchroniser tous les tricounts
+ * 4. addTricount - Ajoute un tricount et crée le snapshot initial
+ * 5. syncTricount - Synchronise un tricount et détecte les changements
  * 6. getAuditHistory - Récupère l'historique d'audit
+ * 7. removeTricount - Supprime l'historique d'un tricount
+ * 8. syncAllTricounts - Tâche cron pour synchroniser les tricounts actifs
  */
 
 import {setGlobalOptions} from "firebase-functions";
@@ -45,8 +51,10 @@ const DEFAULT_HEADERS = {
 
 interface TricountUser {
   id: string;
+  uuid?: string;
   name: string;
   displayName?: string;
+  share?: number; // Montant exact de la part (dans le contexte d'une allocation)
 }
 
 interface Expense {
@@ -61,6 +69,11 @@ interface Expense {
   updated?: string;
 }
 
+interface Balance {
+  user: TricountUser;
+  balance: number;
+}
+
 interface Tricount {
   id: string;
   uuid: string;
@@ -68,6 +81,7 @@ interface Tricount {
   currency: string;
   participants: TricountUser[];
   expenses: Expense[];
+  balances?: Balance[];
   created?: string;
 }
 
@@ -361,14 +375,16 @@ async function fetchTricountData(
   }
 
   // Convertir les participants
+  // IMPORTANT: On utilise display_name comme ID car c'est ce qu'on a dans les allocations
   const participants: TricountUser[] = registry.memberships
     .map((m: { RegistryMembershipNonUser?: { uuid: string; alias: { display_name: string } } }) => {
       const member = m.RegistryMembershipNonUser;
       if (!member) return null;
       return {
-        id: member.uuid,
+        id: member.alias.display_name, // Utiliser display_name pour cohérence avec paidBy/paidFor
         name: member.alias.display_name,
         displayName: member.alias.display_name,
+        uuid: member.uuid,
       };
     })
     .filter((p: TricountUser | null): p is TricountUser => p !== null);
@@ -384,17 +400,23 @@ async function fetchTricountData(
       created: string;
       updated: string;
       membership_owned: { RegistryMembershipNonUser?: { alias: { display_name: string } } };
-      allocations: Array<{ membership: { RegistryMembershipNonUser?: { alias: { display_name: string } } } }>;
+      allocations: Array<{ amount: { value: string }; membership: { RegistryMembershipNonUser?: { alias: { display_name: string } } } }>;
     } }) => {
       const e = entry.RegistryEntry;
       if (!e) return null;
 
       const paidByMember = e.membership_owned.RegistryMembershipNonUser;
+      // Récupérer chaque allocation avec son montant exact
       const paidFor: TricountUser[] = e.allocations
         .map((a) => {
           const m = a.membership.RegistryMembershipNonUser;
           if (!m) return null;
-          return {id: m.alias.display_name, name: m.alias.display_name, displayName: m.alias.display_name} as TricountUser;
+          return {
+            id: m.alias.display_name,
+            name: m.alias.display_name,
+            displayName: m.alias.display_name,
+            share: parseFloat(a.amount.value), // Montant exact de la part (négatif)
+          } as TricountUser;
         })
         .filter((p): p is TricountUser => p !== null);
 
@@ -414,6 +436,29 @@ async function fetchTricountData(
     })
     .filter((e: Expense | null): e is Expense => e !== null);
 
+  // Calculer les soldes en utilisant les allocations exactes
+  // Note: L'API Tricount renvoie des montants NÉGATIFS pour les dépenses
+  const balances = participants.map((participant) => {
+    let balance = 0;
+    for (const expense of expenses) {
+      if (expense.paidBy.id === participant.id) {
+        // A payé : on récupère sa part exacte dans les allocations
+        const myAllocation = expense.paidFor.find((p) => p.id === participant.id);
+        const myShare = myAllocation?.share ?? 0;
+        // Avec un montant négatif: balance -= (amount - myShare) pour augmenter
+        balance -= expense.amount - myShare;
+      } else {
+        // Bénéficiaire : on récupère sa part exacte
+        const myAllocation = expense.paidFor.find((p) => p.id === participant.id);
+        if (myAllocation?.share !== undefined) {
+          // Avec un montant négatif: balance += share (share est déjà négatif)
+          balance += myAllocation.share;
+        }
+      }
+    }
+    return {user: participant, balance};
+  });
+
   return {
     id: registry.id,
     uuid: registry.uuid,
@@ -421,6 +466,7 @@ async function fetchTricountData(
     currency: registry.currency,
     participants,
     expenses,
+    balances,
     created: registry.created,
   };
 }
@@ -517,27 +563,28 @@ function generateInitialHistory(
 
   // 3. Création et modification des dépenses
   for (const expense of tricount.expenses) {
-    // Événement de création
-    if (expense.created) {
-      changes.push({
-        id: `init-expense-created-${expense.id}`,
-        type: "expense_added",
-        timestamp: expense.created,
-        tricountKey,
-        description: `Dépense ajoutée: "${expense.description}" - ${expense.amount.toFixed(2)} ${tricount.currency}`,
-        details: {
-          expenseId: expense.id,
-          expenseDescription: expense.description,
-          after: {
-            description: expense.description,
-            amount: expense.amount,
-            paidBy: expense.paidBy.displayName || expense.paidBy.name,
-            date: expense.date,
-            paidFor: expense.paidFor.map((p) => p.displayName || p.name).join(", "),
-          },
+    // Utiliser la date de création si disponible, sinon la date de la dépense, sinon maintenant
+    const createdDate = expense.created || expense.date || tricount.created || new Date().toISOString();
+
+    // Événement de création (toujours généré)
+    changes.push({
+      id: `init-expense-created-${expense.id}`,
+      type: "expense_added",
+      timestamp: createdDate,
+      tricountKey,
+      description: `Dépense ajoutée: "${expense.description}" - ${expense.amount.toFixed(2)} ${tricount.currency}`,
+      details: {
+        expenseId: expense.id,
+        expenseDescription: expense.description,
+        after: {
+          description: expense.description,
+          amount: expense.amount,
+          paidBy: expense.paidBy.displayName || expense.paidBy.name,
+          date: expense.date,
+          paidFor: expense.paidFor.map((p) => p.displayName || p.name).join(", "),
         },
-      });
-    }
+      },
+    });
 
     // Événement de modification (si updated différent de created)
     if (expense.updated && expense.created && expense.updated !== expense.created) {
@@ -610,34 +657,36 @@ function diffSnapshots(
     });
   }
 
-  // 2. Participants
-  const oldParticipantIds = new Set(Object.keys(oldSnapshot.participantsById));
-  const newParticipantIds = new Set(Object.keys(newSnapshot.participantsById));
+  // 2. Participants - comparer par nom (plus stable que l'ID qui peut changer)
+  const oldParticipantNames = new Set(
+    Object.values(oldSnapshot.participantsById).map((p) => p.displayName || p.name)
+  );
+  const newParticipantNames = new Set(
+    Object.values(newSnapshot.participantsById).map((p) => p.displayName || p.name)
+  );
 
-  for (const id of newParticipantIds) {
-    if (!oldParticipantIds.has(id)) {
-      const participant = newSnapshot.participantsById[id];
+  for (const name of newParticipantNames) {
+    if (!oldParticipantNames.has(name)) {
       changes.push({
         id: generateChangeId(),
         type: "participant_added",
         timestamp,
         tricountKey,
-        description: `Participant ajouté: ${participant.displayName || participant.name}`,
-        details: {participantId: id, participantName: participant.displayName || participant.name},
+        description: `Participant ajouté: ${name}`,
+        details: {participantName: name},
       });
     }
   }
 
-  for (const id of oldParticipantIds) {
-    if (!newParticipantIds.has(id)) {
-      const participant = oldSnapshot.participantsById[id];
+  for (const name of oldParticipantNames) {
+    if (!newParticipantNames.has(name)) {
       changes.push({
         id: generateChangeId(),
         type: "participant_removed",
         timestamp,
         tricountKey,
-        description: `Participant supprimé: ${participant.displayName || participant.name}`,
-        details: {participantId: id, participantName: participant.displayName || participant.name},
+        description: `Participant supprimé: ${name}`,
+        details: {participantName: name},
       });
     }
   }
@@ -728,6 +777,48 @@ function diffSnapshots(
         modifications.push(`payé par: ${oldPaidBy} → ${newPaidBy}`);
         before.paidBy = oldPaidBy;
         after.paidBy = newPaidBy;
+      }
+
+      // Comparer les allocations (paidFor et leurs parts)
+      const oldAllocations = new Map(
+        oldExpense.paidFor.map((p) => [p.displayName || p.name, p.share ?? 0])
+      );
+      const newAllocations = new Map(
+        newExpense.paidFor.map((p) => [p.displayName || p.name, p.share ?? 0])
+      );
+
+      const allocationChanges: string[] = [];
+
+      // Personnes ajoutées à la dépense
+      for (const [name, share] of newAllocations) {
+        if (!oldAllocations.has(name)) {
+          allocationChanges.push(`+${name} (${Math.abs(share).toFixed(2)})`);
+        }
+      }
+
+      // Personnes retirées de la dépense
+      for (const [name] of oldAllocations) {
+        if (!newAllocations.has(name)) {
+          allocationChanges.push(`-${name}`);
+        }
+      }
+
+      // Parts modifiées
+      for (const [name, newShare] of newAllocations) {
+        const oldShare = oldAllocations.get(name);
+        if (oldShare !== undefined && oldShare !== newShare) {
+          allocationChanges.push(`${name}: ${Math.abs(oldShare).toFixed(2)} → ${Math.abs(newShare).toFixed(2)}`);
+        }
+      }
+
+      if (allocationChanges.length > 0) {
+        modifications.push(`répartition: ${allocationChanges.join(", ")}`);
+        before.allocations = Object.fromEntries(
+          [...oldAllocations].map(([n, s]) => [n, Math.abs(s)])
+        );
+        after.allocations = Object.fromEntries(
+          [...newAllocations].map(([n, s]) => [n, Math.abs(s)])
+        );
       }
 
       if (modifications.length > 0) {
@@ -913,17 +1004,26 @@ export const syncTricount = onRequest(async (request, response) => {
       success: true,
       tricountKey,
       name: tricount.title,
+      currency: tricount.currency,
+      participantsCount: tricount.participants.length,
+      expensesCount: tricount.expenses.length,
       changesDetected: changes.length,
       changes,
+      // Inclure le snapshot complet pour éviter un 2ème appel API
+      snapshot: newSnapshot,
     });
   } catch (error) {
     console.error("Sync error:", error);
-    response.status(500).json({error: "Sync failed", message: error instanceof Error ? error.message : "Unknown error"});
+    response.status(500).json({
+      error: "Sync failed",
+      message: error instanceof Error ? error.message : "Unknown error",
+    });
   }
 });
 
 /**
  * Ajoute un tricount à la liste des tricounts surveillés
+ * Peut aussi regénérer l'historique si regenerateHistory=true
  */
 export const addTricount = onRequest(async (request, response) => {
   if (request.method === "OPTIONS") {
@@ -940,7 +1040,7 @@ export const addTricount = onRequest(async (request, response) => {
   }
 
   try {
-    const {tricountKey} = request.body;
+    const {tricountKey, regenerateHistory} = request.body;
 
     if (!tricountKey) {
       response.status(400).json({error: "tricountKey is required"});
@@ -955,11 +1055,20 @@ export const addTricount = onRequest(async (request, response) => {
     // Générer l'historique initial basé sur les dates de création
     const initialHistory = generateInitialHistory(tricountKey, tricount);
 
+    // Si regenerateHistory est demandé, supprimer l'ancien historique
+    const tricountRef = db.collection("tricounts").doc(tricountKey);
+    if (regenerateHistory) {
+      const oldHistory = await tricountRef.collection("history").get();
+      const deleteBatch = db.batch();
+      oldHistory.docs.forEach((doc) => deleteBatch.delete(doc.ref));
+      await deleteBatch.commit();
+      console.log(`Deleted ${oldHistory.size} old history entries for ${tricountKey}`);
+    }
+
     // Sauvegarder dans Firestore avec batch
     const batch = db.batch();
 
     // Document principal du tricount
-    const tricountRef = db.collection("tricounts").doc(tricountKey);
     batch.set(tricountRef, {
       tricountKey,
       name: tricount.title,
@@ -970,7 +1079,7 @@ export const addTricount = onRequest(async (request, response) => {
       lastSyncAt: FieldValue.serverTimestamp(),
       lastSnapshot: newSnapshot,
       syncEnabled: true,
-    });
+    }, {merge: !regenerateHistory}); // merge seulement si pas de regenerate
 
     // Sauvegarder l'historique initial
     for (const change of initialHistory) {
@@ -985,7 +1094,10 @@ export const addTricount = onRequest(async (request, response) => {
       tricountKey,
       name: tricount.title,
       currency: tricount.currency,
+      participantsCount: tricount.participants.length,
+      expensesCount: tricount.expenses.length,
       initialHistoryCount: initialHistory.length,
+      regenerated: !!regenerateHistory,
     });
   } catch (error) {
     console.error("Add tricount error:", error);
@@ -1007,7 +1119,9 @@ export const getAuditHistory = onRequest(async (request, response) => {
 
   try {
     const tricountKey = request.query.tricountKey as string;
-    const limit = parseInt(request.query.limit as string) || 100;
+    const limitParam = request.query.limit as string;
+    // Par défaut, récupérer tout l'historique (pas de limite)
+    const limit = limitParam ? parseInt(limitParam) : 0;
 
     if (!tricountKey) {
       response.status(400).json({error: "tricountKey is required"});
@@ -1015,14 +1129,18 @@ export const getAuditHistory = onRequest(async (request, response) => {
     }
 
     // Récupérer l'historique depuis Firestore
-    const historySnapshot = await db
+    let query = db
       .collection("tricounts")
       .doc(tricountKey)
       .collection("history")
-      .orderBy("timestamp", "desc")
-      .limit(limit)
-      .get();
+      .orderBy("timestamp", "desc");
 
+    // Appliquer la limite seulement si spécifiée
+    if (limit > 0) {
+      query = query.limit(limit);
+    }
+
+    const historySnapshot = await query.get();
     const changes = historySnapshot.docs.map((doc) => doc.data());
 
     // Récupérer les infos du tricount
@@ -1043,43 +1161,8 @@ export const getAuditHistory = onRequest(async (request, response) => {
 });
 
 /**
- * Liste tous les tricounts surveillés
- */
-export const listTricounts = onRequest(async (request, response) => {
-  if (request.method === "OPTIONS") {
-    response.set(corsHeaders);
-    response.status(204).send("");
-    return;
-  }
-
-  response.set(corsHeaders);
-
-  try {
-    const tricountsSnapshot = await db.collection("tricounts").orderBy("lastSyncAt", "desc").get();
-
-    const tricounts = tricountsSnapshot.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        tricountKey: doc.id,
-        name: data.name,
-        currency: data.currency,
-        participantsCount: data.participantsCount,
-        expensesCount: data.expensesCount,
-        addedAt: data.addedAt?.toDate?.()?.toISOString(),
-        lastSyncAt: data.lastSyncAt?.toDate?.()?.toISOString(),
-        syncEnabled: data.syncEnabled,
-      };
-    });
-
-    response.status(200).json({tricounts});
-  } catch (error) {
-    console.error("List tricounts error:", error);
-    response.status(500).json({error: "Failed to list tricounts"});
-  }
-});
-
-/**
- * Supprime un tricount de la surveillance
+ * Supprime un tricount et son historique de Firestore
+ * Note: La liste des tricounts est gérée en localStorage côté client
  */
 export const removeTricount = onRequest(async (request, response) => {
   if (request.method === "OPTIONS") {
@@ -1123,10 +1206,10 @@ export const removeTricount = onRequest(async (request, response) => {
 
 /**
  * Tâche cron pour synchroniser tous les tricounts automatiquement
- * S'exécute toutes les heures
+ * S'exécute une fois par jour à 8h00
  */
 export const syncAllTricounts = onSchedule({
-  schedule: "every 1 hours",
+  schedule: "every day 08:00",
   timeZone: "Europe/Paris",
   region: "europe-west1", // Cloud Scheduler ne supporte pas europe-west9
 }, async () => {
