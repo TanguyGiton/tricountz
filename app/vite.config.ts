@@ -5,10 +5,8 @@ import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import tailwindcss from '@tailwindcss/vite'
 
-// URL des Firebase Functions (emulator en dev, production en prod)
-const FIREBASE_FUNCTIONS_URL = process.env.NODE_ENV === 'production'
-  ? 'https://europe-west9-YOUR_PROJECT_ID.cloudfunctions.net' // À remplacer après déploiement
-  : 'http://127.0.0.1:5002/tricountz/europe-west9' // Firebase emulator (Paris)
+// Firebase emulator URL pour le dev
+const FIREBASE_EMULATOR_URL = 'http://127.0.0.1:5002/tricountz/europe-west9'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -24,15 +22,15 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // Proxy pour les requêtes tricount API (vers tricountProxy)
+      // En dev: proxy vers l'émulateur Firebase
+      // En prod: les rewrites de Firebase Hosting s'en chargent
       '/api/tricount': {
-        target: FIREBASE_FUNCTIONS_URL,
+        target: FIREBASE_EMULATOR_URL,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/tricount/, '/tricountProxy'),
       },
-      // Autres requêtes API vers les Cloud Functions
       '/api': {
-        target: FIREBASE_FUNCTIONS_URL,
+        target: FIREBASE_EMULATOR_URL,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },

@@ -42,6 +42,62 @@
     ],
     "rewrites": [
       {
+        "source": "/api/tricount/**",
+        "run": {
+          "serviceId": "tricountproxy",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/generateKey",
+        "run": {
+          "serviceId": "generatekey",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/authenticate",
+        "run": {
+          "serviceId": "authenticate",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/syncTricount",
+        "run": {
+          "serviceId": "synctricount",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/addTricount",
+        "run": {
+          "serviceId": "addtricount",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/getAuditHistory",
+        "run": {
+          "serviceId": "getaudithistory",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/listTricounts",
+        "run": {
+          "serviceId": "listtricounts",
+          "region": "europe-west9"
+        }
+      },
+      {
+        "source": "/api/removeTricount",
+        "run": {
+          "serviceId": "removetricount",
+          "region": "europe-west9"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }
