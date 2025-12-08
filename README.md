@@ -55,7 +55,7 @@ Full dark mode support with system preference detection.
 - **Audit data is stored securely**: This data is only accessible if you know the Tricount code (same security model as Tricount itself)
 - **No account required**: Just enter your Tricount code
 - **Open source**: You can audit the code yourself and verify exactly what data is collected
-- **Data deletion**: You can request deletion of your Tricount's audit data at any time by contacting me via GitHub issues or email
+- **Data deletion**: You can delete all your data anytime directly from the app (click the trash icon → "Delete history"). No need to contact anyone - you're in full control
 
 ### 🛠️ Tech Stack
 
@@ -137,7 +137,7 @@ Support complet du mode sombre avec détection des préférences système.
 - **Les données d'audit sont stockées de manière sécurisée** : Ces données ne sont accessibles que si vous connaissez le code Tricount (même modèle de sécurité que Tricount lui-même)
 - **Aucun compte requis** : Entrez simplement votre code Tricount
 - **Open source** : Vous pouvez auditer le code vous-même et vérifier exactement quelles données sont collectées
-- **Suppression des données** : Vous pouvez demander la suppression des données d'audit de votre Tricount à tout moment en me contactant via les issues GitHub ou par email
+- **Suppression des données** : Vous pouvez supprimer toutes vos données à tout moment directement depuis l'application (cliquez sur la corbeille → "Supprimer l'historique"). Pas besoin de contacter qui que ce soit - vous gardez le contrôle total
 
 ### 🛠️ Stack technique
 

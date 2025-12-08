@@ -272,6 +272,38 @@ export const useTricountsStore = defineStore('tricounts', () => {
   }
 
   /**
+   * Supprime définitivement un tricount (local + données serveur)
+   * Cela supprime l'historique d'audit et les snapshots du serveur
+   */
+  async function deleteTricount(tricountKey: string) {
+    loading.value = true
+    error.value = null
+
+    try {
+      // Supprimer du serveur (historique, snapshots)
+      const response = await fetch('/api/removeTricount', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tricountKey }),
+      })
+
+      if (!response.ok) {
+        const data = await response.json()
+        throw new Error(data.error || 'Erreur lors de la suppression')
+      }
+
+      // Supprimer localement
+      removeTricount(tricountKey)
+
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Erreur lors de la suppression'
+      throw err
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /**
    * Force le rafraîchissement du tricount actuel
    */
   async function refreshCurrentTricount() {
@@ -341,6 +373,7 @@ export const useTricountsStore = defineStore('tricounts', () => {
     addTricount,
     loadTricount,
     removeTricount,
+    deleteTricount,
     refreshCurrentTricount,
     clearCurrentTricount,
     reset,

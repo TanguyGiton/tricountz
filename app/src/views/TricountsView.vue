@@ -44,10 +44,18 @@ function cancelDelete() {
   confirmingDelete.value = null
 }
 
+// Retirer de la liste locale uniquement (les données serveur restent)
+function confirmRemove(key: string) {
+  if (confirmTimeout) clearTimeout(confirmTimeout)
+  confirmingDelete.value = null
+  tricountsStore.removeTricount(key)
+}
+
+// Supprimer définitivement (local + données serveur)
 async function confirmDelete(key: string) {
   if (confirmTimeout) clearTimeout(confirmTimeout)
   confirmingDelete.value = null
-  await tricountsStore.removeTricount(key)
+  await tricountsStore.deleteTricount(key)
 }
 
 function formatDate(dateStr: string) {
@@ -179,18 +187,27 @@ function formatDate(dateStr: string) {
               </button>
 
               <!-- Confirm -->
-              <div v-else-if="confirmingDelete === tricount.tricountKey" class="flex items-center gap-2">
+              <div v-else-if="confirmingDelete === tricount.tricountKey" class="flex items-center gap-1.5">
                 <button
                   @click="cancelDelete"
                   class="px-2 py-1 text-xs font-medium rounded-lg text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors"
+                  title="Annuler"
                 >
-                  Annuler
+                  ✕
+                </button>
+                <button
+                  @click="confirmRemove(tricount.tricountKey)"
+                  class="px-2 py-1 text-xs font-medium rounded-lg text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-500/10 hover:bg-amber-200 dark:hover:bg-amber-500/20 transition-colors"
+                  title="Retirer de ma liste (les données serveur restent)"
+                >
+                  Retirer de la liste
                 </button>
                 <button
                   @click="confirmDelete(tricount.tricountKey)"
                   class="px-2 py-1 text-xs font-medium rounded-lg text-white bg-red-500 hover:bg-red-600 transition-colors"
+                  title="Supprimer définitivement (y compris l'historique serveur)"
                 >
-                  Supprimer
+                  Supprimer l'historique
                 </button>
               </div>
             </div>
@@ -227,5 +244,49 @@ function formatDate(dateStr: string) {
         {{ tricountsStore.error }}
       </div>
     </main>
+
+    <!-- Footer with info -->
+    <footer class="max-w-2xl mx-auto px-4 py-8 border-t border-neutral-200 dark:border-neutral-800">
+      <div class="space-y-6">
+        <!-- Features -->
+        <div>
+          <h2 class="text-sm font-medium text-neutral-900 dark:text-white mb-1">✨ Ce que Tricountz ajoute</h2>
+          <p class="text-xs text-neutral-400 mb-3">Fonctionne avec vos Tricounts existants, en parallèle de l'app officielle</p>
+          <div class="grid grid-cols-2 gap-2 text-xs text-neutral-500">
+            <div class="flex items-center gap-2">
+              <span>📈</span>
+              <span>Évolution des soldes</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span>🔍</span>
+              <span>Répartition détaillée</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span>📜</span>
+              <span>Historique d'audit</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span>👤</span>
+              <span>Vue par personne</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Privacy -->
+        <div>
+          <h2 class="text-sm font-medium text-neutral-900 dark:text-white mb-2">🔒 Confidentialité</h2>
+          <p class="text-xs text-neutral-500 leading-relaxed">
+            Tricount ne propose pas d'historique des modifications. Pour combler ce manque essentiel,
+            vos données sont synchronisées quotidiennement. Accès sécurisé par code Tricount uniquement.
+          </p>
+          <p class="text-xs text-neutral-400 mt-2">
+            <a href="https://github.com/TanguyGiton/tricountz" target="_blank" class="underline hover:text-neutral-600 dark:hover:text-neutral-300">
+              Open source sur GitHub
+            </a>
+            · Supprimez vos données quand vous voulez (🗑️ → Supprimer l'historique)
+          </p>
+        </div>
+      </div>
+    </footer>
   </div>
 </template>
