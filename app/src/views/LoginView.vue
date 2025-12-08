@@ -155,6 +155,10 @@ async function handleSubmit() {
                 <span class="text-indigo-500">👤</span>
                 <span>Vue personnalisée par participant</span>
               </li>
+              <li class="flex items-start gap-2">
+                <span class="text-indigo-500">📥</span>
+                <span>Export Excel de toutes les dépenses</span>
+              </li>
             </ul>
           </div>
 

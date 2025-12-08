@@ -269,6 +269,10 @@ function formatDate(dateStr: string) {
               <span>👤</span>
               <span>Vue par personne</span>
             </div>
+            <div class="flex items-center gap-2">
+              <span>📥</span>
+              <span>Export Excel</span>
+            </div>
           </div>
         </div>
 
