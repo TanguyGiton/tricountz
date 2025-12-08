@@ -15,6 +15,7 @@ import {
   Legend,
   Filler
 } from 'chart.js'
+import * as XLSX from 'xlsx'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
 
@@ -336,6 +337,66 @@ function fmtDate(d: string) {
   }
   return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
 }
+
+function exportToExcel() {
+  if (!store.currentTricount?.expenses?.length) return
+
+  const participants = store.currentTricount.participants || []
+  const participantNames = [...participants]
+    .sort((a, b) => (a.displayName || a.name).localeCompare(b.displayName || b.name))
+    .map(p => p.displayName || p.name)
+
+  // En-têtes : Date, Description, Montant, Payé par, puis une colonne par participant
+  const headers = ['Date', 'Description', 'Montant', 'Payé par', ...participantNames.map(n => `Part ${n}`)]
+
+  // Données
+  const rows = filteredExpenses.value.map(expense => {
+    const date = expense.date
+      ? new Date(expense.date).toLocaleDateString('fr-FR')
+      : ''
+    const amount = Math.abs(expense.amount)
+    const payer = expense.paidBy.displayName || expense.paidBy.name
+
+    // Part de chaque participant
+    const shares = participantNames.map(name => {
+      const participant = expense.paidFor.find(p => (p.displayName || p.name) === name)
+      return participant?.share ? Math.abs(participant.share) : ''
+    })
+
+    return [date, expense.description, amount, payer, ...shares]
+  })
+
+  // Ligne de total
+  const totalAmount = filteredExpenses.value.reduce((s, e) => s + Math.abs(e.amount), 0)
+  const totalShares = participantNames.map(name => {
+    const total = filteredExpenses.value.reduce((sum, expense) => {
+      const participant = expense.paidFor.find(p => (p.displayName || p.name) === name)
+      return sum + (participant?.share ? Math.abs(participant.share) : 0)
+    }, 0)
+    return total || ''
+  })
+  rows.push([])
+  rows.push(['', 'TOTAL', totalAmount, '', ...totalShares])
+
+  // Créer le workbook
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows])
+
+  // Largeur des colonnes
+  ws['!cols'] = [
+    { wch: 12 },  // Date
+    { wch: 40 },  // Description
+    { wch: 12 },  // Montant
+    { wch: 15 },  // Payé par
+    ...participantNames.map(() => ({ wch: 12 }))
+  ]
+
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Dépenses')
+
+  // Télécharger
+  const filename = `${store.currentTricount.title || 'tricount'}_depenses.xlsx`
+  XLSX.writeFile(wb, filename)
+}
 </script>
 
 <template>
@@ -527,6 +588,17 @@ function fmtDate(d: string) {
               class="px-3 py-2 rounded-lg text-sm font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors"
             >
               {{ sortBy === 'date' ? '📅 Date' : '💰 Montant' }}
+            </button>
+            <button
+              @click="exportToExcel"
+              :disabled="!filteredExpenses.length"
+              class="px-3 py-2 rounded-lg text-sm font-medium bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200 dark:hover:bg-emerald-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+              title="Exporter en Excel"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+              </svg>
+              <span class="hidden sm:inline">Excel</span>
             </button>
           </div>
 

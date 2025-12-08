@@ -39,6 +39,9 @@ Track all changes to your Tricount over time:
 - Filter by who paid
 - Sort by date or amount
 
+#### 📥 Excel Export
+Export all your expenses to Excel with a single click. The file includes dates, descriptions, amounts, payers, and each participant's share - perfect for keeping records or further analysis.
+
 #### 📊 Statistics Dashboard
 - Total expenses
 - Average per person
@@ -120,6 +123,9 @@ Suivez tous les changements de votre Tricount au fil du temps :
 - Recherche de dépenses par description
 - Filtre par payeur
 - Tri par date ou montant
+
+#### 📥 Export Excel
+Exportez toutes vos dépenses vers Excel en un clic. Le fichier inclut les dates, descriptions, montants, payeurs et la part de chaque participant - idéal pour garder une trace ou faire des analyses complémentaires.
 
 #### 📊 Tableau de bord statistiques
 - Total des dépenses
